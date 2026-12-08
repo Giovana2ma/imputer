@@ -67,8 +67,8 @@ pocii/
 ### 1. Clonar o repositório e criar ambiente virtual
 
 ```bash
-git clone https://github.com/Giovana2ma/GPImputer.git
-cd GPImputer
+git clone https://github.com/Giovana2ma/imputer.git
+cd imputer
 python3 -m venv venv
 source venv/bin/activate  # Linux/Mac
 # venv\Scripts\activate   # Windows
