@@ -1,20 +1,20 @@
 # Configuração de datasets UCI para classificação
 
 datasets:
+  
+  # spectf_heart:
+  #   id: 96
+  #   name: "SPECTF Heart"
+  #   description: "Heart SPECT diagnosis dataset"
+  #   binarize_type: "equal"
+  #   binarize_value: 1
 
-  spectf_heart:
-    id: 96
-    name: "SPECTF Heart"
-    description: "Heart SPECT diagnosis dataset"
-    binarize_type: "equal"
-    binarize_value: 1
-
-  wdbc:
-    id: 17
-    name: "WDBC"
-    description: "Wisconsin diagnostic breast cancer dataset"
-    binarize_type: "equal"
-    binarize_value: "M"  # ou "B" para inverter a classe positiva
+  # wdbc:
+  #   id: 17
+  #   name: "WDBC"
+  #   description: "Wisconsin diagnostic breast cancer dataset"
+  #   binarize_type: "equal"
+  #   binarize_value: "M"  # ou "B" para inverter a classe positiva
 
   australian_credit:
     id: 143
@@ -23,26 +23,40 @@ datasets:
     binarize_type: "equal"
     binarize_value: 1
 
-  ionosphere:
-    id: 52
-    name: "Ionosphere"
-    description: "Radar signal classification dataset"
-    binarize_type: "equal"
-    binarize_value: "g" 
+  # ionosphere:
+  #   id: 52
+  #   name: "Ionosphere"
+  #   description: "Radar signal classification dataset"
+  #   binarize_type: "equal"
+  #   binarize_value: "g" 
 
-  statlog_heart:
-    id: 145
-    name: "Statlog Heart Disease"
-    description: "Heart disease classification dataset"
-    binarize_type: "equal"  # y == 2
-    binarize_value: 2
+  # statlog_heart:
+  #   id: 145
+  #   name: "Statlog Heart Disease"
+  #   description: "Heart disease classification dataset"
+  #   binarize_type: "equal"  # y == 2
+  #   binarize_value: 2
 
-  sonar:
-    id: 151
-    name: "Sonar"
-    description: "Sonar signal classification dataset"
+  # sonar:
+  #   id: 151
+  #   name: "Sonar"
+  #   description: "Sonar signal classification dataset"
+  #   binarize_type: "equal"
+  #   binarize_value: "M"  # ou "R" para inverter a classe positiva
+
+  yeast:
+    id: 110
+    name: "Yeast"
+    description: "Yeast protein localization dataset"
     binarize_type: "equal"
-    binarize_value: "M"  # ou "R" para inverter a classe positiva
+    binarize_value: "CYT"
+
+  # spambase:
+  #   id: 94
+  #   name: "Spambase"
+  #   description: "Classifying Email as Spam or Non-Spam"
+  #   binarize_type: "equal"
+  #   binarize_value: 1
 
   # german_credit:
   #   id: 144
@@ -50,3 +64,12 @@ datasets:
   #   description: "German credit risk classification"
   #   binarize_type: "equal"  # y == 2
   #   binarize_value: 2
+
+  # default_credit:
+  #   id: 350
+  #   name: "Default of Credit Card Clients"
+  #   description: "Default payments of credit card clients in Taiwan"
+  #   binarize_type: "equal"
+  #   binarize_value: 1
+
+

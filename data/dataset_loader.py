@@ -90,14 +90,16 @@ def create_binarize_lambda(binarize_type: str, value: int) -> Callable:
 def load_and_preprocess_dataset(
     dataset_name: str,
     config: Dict,
-    verbose: bool = True
+    verbose: bool = True,
+    data_dir: str = "datasets",
+    normalize: bool = True
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Carrega e preprocessa um dataset UCI.
     
     Aplica:
     - One-hot encoding em features categóricas
-    - Normalização em features numéricas
+    - Normalização em features numéricas (Opcional)
     - Binarização do target
     - Remoção de NaNs
     
@@ -105,30 +107,67 @@ def load_and_preprocess_dataset(
         dataset_name: Nome do dataset
         config: Dicionário com configuração do dataset (id, binarize_lambda, etc.)
         verbose: Se True, imprime informações durante o processamento
+        data_dir: Diretório onde procurar por datasets locais (.csv)
+        normalize: Se True, normaliza as features usando StandardScaler
         
     Returns:
-        Tupla (X, y) com features normalizadas e target binarizado
+        Tupla (X, y) com features (normalizadas ou não) e target binarizado
         
     Raises:
-        ImportError: Se ucimlrepo não estiver instalado
+        ImportError: Se ucimlrepo não estiver instalado e arquivo local não existir
         Exception: Se houver erro ao carregar o dataset
     """
-    if not UCI_AVAILABLE:
-        raise ImportError("ucimlrepo não está instalado. Install with: pip install ucimlrepo")
     
-    # Buscar dataset
-    dataset = fetch_ucirepo(id=config['id'])
+    # Tentativa 1: Carregar de arquivos locais
+    features_path = Path(data_dir) / f"{dataset_name}_features.csv"
+    targets_path = Path(data_dir) / f"{dataset_name}_targets.csv"
     
-    # Separar features numéricas e categóricas
-    X_numeric = dataset.data.features.select_dtypes(include=[np.number])
-    X_categorical = dataset.data.features.select_dtypes(exclude=[np.number])
+    loaded_from_local = False
     
-    y = dataset.data.targets.values.ravel()
+    if features_path.exists() and targets_path.exists():
+        if verbose:
+            print(f"Carregando {dataset_name} de arquivos locais em '{data_dir}'...")
+        try:
+            # Carregar features e targets
+            X_df = pd.read_csv(features_path)
+            y_df = pd.read_csv(targets_path)
+            
+            # y deve ser array 1D
+            y = y_df.values.ravel()
+            
+            # Identificar tipos de colunas
+            X_numeric = X_df.select_dtypes(include=[np.number])
+            X_categorical = X_df.select_dtypes(exclude=[np.number])
+            
+            loaded_from_local = True
+            
+        except Exception as e:
+            if verbose:
+                print(f"Erro ao carregar arquivos locais: {e}. Tentando ucimlrepo...")
+    
+    # Tentativa 2: Baixar via ucimlrepo
+    if not loaded_from_local:
+        if not UCI_AVAILABLE:
+            raise ImportError(f"Datsets locais não encontrados e ucimlrepo não está instalado. "
+                              f"Execute 'python data/download_datasets.py' ou instale: pip install ucimlrepo")
+        
+        if verbose:
+            print(f"Baixando {dataset_name} do UCI ML Repo...")
+            
+        # Buscar dataset
+        dataset = fetch_ucirepo(id=config['id'])
+        
+        # Separar features numéricas e categóricas
+        X_numeric = dataset.data.features.select_dtypes(include=[np.number])
+        X_categorical = dataset.data.features.select_dtypes(exclude=[np.number])
+        
+        y = dataset.data.targets.values.ravel()
     
     # Binarizar o target usando a lambda fornecida
     y_binary = config['binarize_lambda'](y)
     
-    # Combinar features
+    # Combinar features (apenas para remover NaNs de forma consistente)
+    # Se carregou do local, precisamos reconstruir X_combined com as colunas certas
     X_combined = pd.concat([X_numeric, X_categorical], axis=1)
     
     # Remover NaNs
@@ -151,11 +190,15 @@ def load_and_preprocess_dataset(
         X_combined_array = X_clean[X_numeric.columns].values
     
     # Normalizar todas as features (numéricas + encoded categóricas)
-    scaler = StandardScaler()
-    X_transformed = scaler.fit_transform(X_combined_array)
+    if normalize:
+        scaler = StandardScaler()
+        X_transformed = scaler.fit_transform(X_combined_array)
+    else:
+        X_transformed = X_combined_array
     
     if verbose:
-        print(f"✓ {dataset_name} (UCI ID: {config['id']}) - {X_transformed.shape[0]} samples, {X_transformed.shape[1]} features")
+        status = "normalizadas" if normalize else "originais"
+        print(f"✓ {dataset_name} (UCI ID: {config['id']}) - {X_transformed.shape[0]} samples, {X_transformed.shape[1]} features ({status})")
     
     return X_transformed, y_clean
 

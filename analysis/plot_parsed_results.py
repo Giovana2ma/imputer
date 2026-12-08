@@ -190,8 +190,9 @@ def plot_fitness_curves_by_seed(experiments, output_dir, baselines=None, font_pa
     legend_labels = []
 
     # Cores (Mantendo o tom profissional, mas a fonte Tomorrow pede algo mais "Tech/Clean")
-    COLOR_GP = "#006064" # Cyan escuro/Teal (combina com a fonte Tomorrow)
-    COLOR_BASELINES = ["#C2185B", "#7B1FA2", "#E65100", "#689F38"]
+    COLOR_GP = "#006064" # Cyan escuro/Teal
+    # Expand palette for more baselines
+    COLOR_BASELINES = ["#C2185B", "#7B1FA2", "#E65100", "#689F38", "#1976D2", "#D32F2F", "#FBC02D", "#388E3C"]
 
     # --------- Plotagem ---------
     for i, dataset in enumerate(datasets):
@@ -623,6 +624,7 @@ def main():
     parser.add_argument('--input', '-i', default='resultado_final_copy_parsed.json', help='Path to parsed JSON (e.g. resultados_parsed.json)')
     parser.add_argument('--output-dir', '-o', default='results/gp_seed_experiment', help='Directory to save plots')
     parser.add_argument('--baselines-csv', '-b', default=None, help='Optional CSV of baselines (optuna results) to draw horizontal lines')
+    parser.add_argument('--classifier-csv', default='results/classifier_selection/classifier_evaluation_20251119_141004.csv', help='CSV for original classifier scores')
     args = parser.parse_args()
 
     data = load_parsed_json(args.input)
@@ -636,6 +638,8 @@ def main():
     if args.baselines_csv:
         csv_to_try.append(args.baselines_csv)
     else:
+        # Prioritize all.csv if it exists
+        csv_to_try.append('results/optuna_optimization/all.csv')
         csv_to_try.append('results/optuna_optimization/_teste.csv')
         # try to pick any CSV under results/optuna_optimization if present
         try:
@@ -654,6 +658,8 @@ def main():
     if csv_found:
         print(f'Loading baselines from: {csv_found}')
         args.baselines_csv = csv_found
+    else:
+        print("Warning: No baselines CSV found (checked all.csv, _teste.csv, etc).")
 
     if args.baselines_csv:
         try:
@@ -667,6 +673,8 @@ def main():
                     best_f1 = group['f1_score'].max()
                 elif 'f1' in group.columns:
                     best_f1 = group['f1'].max()
+                elif 'f1_weighted' in group.columns:
+                     best_f1 = group['f1_weighted'].max()
                 else:
                     # try to find any column with 'f1' in name
                     f1_cols = [c for c in group.columns if 'f1' in c]
@@ -687,8 +695,41 @@ def main():
 
                 key = (dataset, m_int)
                 baselines.setdefault(key, {})[imputer] = float(best_f1)
+                
+            print(f"Loaded baselines for {len(baselines)} dataset/missing configurations.")
         except Exception as e:
             print(f"Warning: failed to load baselines CSV: {e}")
+
+    # Load classifier baseline (original non-imputed data)
+    if args.classifier_csv and os.path.exists(args.classifier_csv):
+        print(f"Loading classifier baseline from: {args.classifier_csv}")
+        try:
+            if 'pd' not in locals():
+                import pandas as pd
+            df_clf = pd.read_csv(args.classifier_csv)
+            # Filter for LogisticRegression
+            df_lr = df_clf[df_clf['classifier'] == 'LogisticRegression']
+            
+            # Map dataset -> score
+            # Looking for columns 'dataset' and 'f1_score_mean'
+            if 'dataset' in df_lr.columns and 'f1_score_mean' in df_lr.columns:
+                ds_scores = dict(zip(df_lr['dataset'], df_lr['f1_score_mean']))
+                
+                if baselines is None:
+                    baselines = {}
+                
+                # Apply this score to all missing rates for the matching dataset
+                # We need to look at what keys exist in experiments, or just populate based on what we see in baselines if experiments is not handy
+                # But 'experiments' is available.
+                for (d, m) in experiments.keys():
+                    if d in ds_scores:
+                        score = ds_scores[d]
+                        # Use setdefault to ensure we don't erase existing baselines
+                        baselines.setdefault((d, m), {})['Original (LR)'] = float(score)
+            else:
+                 print("Warning: Classifier CSV does not have expected columns 'dataset' and 'f1_score_mean'")
+        except Exception as e:
+             print(f"Warning: failed to load classifier CSV: {e}")
 
     # By default generate the main plots so the script works when invoked with:
     #   python3 analysis/plot_parsed_results.py

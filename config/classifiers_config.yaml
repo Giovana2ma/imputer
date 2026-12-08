@@ -13,7 +13,7 @@ classifiers:
   LogisticRegression:
     type: "sklearn.linear_model.LogisticRegression"
     params:
-      max_iter: 1000
+      max_iter: 5000  # Aumentado para evitar ConvergenceWarning
       random_state: 42
       n_jobs: -1
     description: "Regressão Logística"

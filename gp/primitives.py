@@ -8,7 +8,7 @@ from typing import Dict, List, Optional
 from .operators import (
     protected_div, protected_sqrt, protected_log, protected_exp, protected_pow,
     safe_min, safe_max, safe_abs, if_then_else,
-    safe_add, safe_sub, safe_mul, majority_vote
+    safe_add, safe_sub, safe_mul, majority_vote, average, binary_step
 )
 
 def setup_primitives(config: Dict, imputer_outputs: Dict, categorical_mode: bool = False) -> gp.PrimitiveSet:
@@ -83,7 +83,8 @@ def _add_binary_ops(pset: gp.PrimitiveSet, ops: List[str]) -> None:
         '/': (protected_div, 'div'),
         'min': (safe_min, 'min'),
         'max': (safe_max, 'max'),
-        'pow': (protected_pow, 'pow')
+        'pow': (protected_pow, 'pow'),
+        'avg': (average, 'avg')
     }
     for op in ops:
         if op in op_map:
@@ -96,7 +97,8 @@ def _add_unary_ops(pset: gp.PrimitiveSet, ops: List[str]) -> None:
         'sqrt': (protected_sqrt, 'sqrt'),
         'log': (protected_log, 'log'),
         'exp': (protected_exp, 'exp'),
-        'abs': (safe_abs, 'abs')
+        'abs': (safe_abs, 'abs'),
+        'step': (binary_step, 'step')
     }
     for op in ops:
         if op in op_map:

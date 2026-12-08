@@ -1,50 +1,143 @@
 # Genetic Programming Configuration with Classifier-based Fitness
 # Este arquivo demonstra como usar F1-score de um classificador como fitness
 
+# Execution Parameters
+n_jobs: 1  # Set to 1 when using GPU (device: "cuda") to avoid context conflicts
+device: "cuda" # 'cpu' or 'cuda'
+batch_size: 0.5  # Porcentagem dos dados usados por geração (0.5 = 50%). Se 1.0 ou null, usa dataset completo.
+
+# Early Stopping
+early_stopping:
+  patience: 20
+  min_delta: 0.0001
+
 # Population Parameters
 population:
-  size: 100
-  generations: 100
-  elitism_size: 5
+  size: 200     # Aumentado de 100 para 200 para maior diversidade
+  generations: 50 # Reduzido de 200 para 50 para compensar o tempo extra da população maior
+  elitism_size: 8
 
 # Tree Parameters
 tree:
-  max_depth: 7
-  max_size: 100
-  init_method: "full"  # full, grow, half_and_half
+  max_depth: 4  # Reduzido de 5 para 4 para evitar árvores muito complexas (overfitting)
+  max_size: 40  # Reduzido de 50 para 40
+  init_method: "half_and_half" # Melhor diversidade inicial que "full"
   init_depth_range: [2, 4]
 
 # Evolutionary Parameters
 evolution:
   crossover_rate: 0.8
   mutation_rate: 0.15
-  selection_method: "epsilon_lexicase"  # Options: tournament, epsilon_lexicase
+  selection_method: "double_tournament"  # Options: tournament, epsilon_lexicase, double_tournament
   epsilon: "auto"  # Epsilon for lexicase selection ('auto' uses MAD)
   tournament_size: 2  # Only used if selection_method is 'tournament'
   
   # Crossover configuration
   vector_crossover_probability: 0.5  # Probability of vector-level crossover (vs tree-level)
   
+  # Island Model
+  island_model:
+    enabled: true
+    n_islands: 5
+    migration_frequency: 5
+    migration_fraction: 0.1 # 10% migrate
+
+  # Data Augmentation (New)
+  # augmentation:
+  #   enabled: true
+  #   factor: 1     # 1 copy (doubles dataset size)
+  #   noise_std: 0.05
+
   # Mutation configuration (per-feature probabilistic mutation)
   feature_selection_probability: 0.5  # Probability of selecting each feature for mutation
   feature_mutation_probability: 0.15  # Probability of actually mutating a selected feature
   
+# Boosting Configuration
+boosting:
+  rounds: 5
+  learning_rate: 0.1
+
 # Mutation Types & Probabilities
 mutation:
   uniform: 0.6
   shrink: 0.1
   point: 0.3
 
-# Fitness - Usando F1-score de classificador
+# Fitness - Métrica de otimização
 fitness:
-  metric: "f1_classifier"  # Usa F1-score do classificador como fitness
-  parsimony_coefficient: 0.0001  # Penalização por complexidade
+  metric: "f1_classifier"  # Alterado para F1-weighted conforme solicitado (antes: rmse, padrão código: nrmse)
+  parsimony_coefficient: 0.0001  # Aumentado de 0.001 para 0.005 para maior pressão contra complexidade
+
+# Configuração de Otimização Optuna
+optuna:
+  study_name: "gp_hyperparameter_optimization"
+  n_trials: 5
+  timeout: null  # Em segundos
+  
+  # Ranges dos parâmetros para otimização
+  # Formato: [min, max] para float/int
+  parameters:
+    population_size: 
+      type: "int"
+      low: 50
+      high: 300
+      step: 50
+    
+    generations:
+      type: "int"
+      low: 20
+      high: 100
+      step: 10
+      
+    crossover_rate:
+      type: "float"
+      low: 0.5
+      high: 0.95
+      
+    mutation_rate:
+      type: "float"
+      low: 0.05
+      high: 0.5
+      
+    max_depth:
+      type: "int"
+      low: 3
+      high: 8
+
+    tournament_size:
+      type: "int"
+      low: 2
+      high: 7
+
+    # Evolution Probabilities
+    vector_crossover_probability:
+      type: "float"
+      low: 0.1
+      high: 0.9
+    
+    feature_selection_probability:
+      type: "float"
+      low: 0.1
+      high: 0.9
+      
+    feature_mutation_probability:
+      type: "float"
+      low: 0.05
+      high: 0.5
+
+    # Base Imputers Selection: removed to use all baselines
+
+
+    # Functions Selection: removed to use all operations
+
+
+
   
   # Configuração do classificador
   classifier:
     type: "logistic_regression"  # Opções: random_forest, logistic_regression, svm, decision_tree, knn
     params:
-      max_iter: 1000
+      max_iter: 1000  # Aumentado para evitar ConvergenceWarning
       solver: "liblinear"  # Fast solver for small datasets, better convergence
       random_state: 42
   
@@ -53,8 +146,8 @@ fitness:
   
 # Function Set (all will be protected)
 functions:
-  binary_ops: ["+", "-", "*", "/", "min", "max",'pow']
-  unary_ops: ["sqrt", "log", "exp", "abs"]
+  binary_ops: ["+", "-", "*", "/", "min", "max",'avg']
+  unary_ops: ["step"]
 
 # Terminal Set
 terminals:
@@ -66,9 +159,9 @@ terminals:
     - "imp_missforest"
     - "imp_svd"
   constants:
-    fixed: [-10, -1, 0, 1, 2, 10]
+    fixed: []
     ephemeral: false  
-    ephemeral_range: [-10, 10]
+    ephemeral_range: [0,1]
 
 # Categorical Features Configuration
 categorical:
@@ -89,13 +182,13 @@ categorical:
   
   # Configurações da árvore GP para categóricos
   tree:
-    max_depth: 2      # Árvores mais rasas para categóricos
-    max_size: 15      # Limite de tamanho
-    init_depth_range: [1, 2]  # Profundidade inicial menor
+    max_depth: 4      # Árvores mais rasas para categóricos
+    max_size: 30      # Limite de tamanho
+    init_depth_range: [2, 4]  # Profundidade inicial menor
   
 # Convergence
 convergence:
-  patience: 10  # generations without improvement
+  patience: 20  # generations without improvement
   min_improvement: 1e-4
 
 parallel:

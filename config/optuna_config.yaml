@@ -5,7 +5,7 @@ optuna:
   study_name: "imputer_optimization"
   storage: null  # None para in-memory (evita lock com SQLite quando n_jobs > 1)
   direction: "maximize"  # maximize F1-score
-  n_trials: 100  # número de trials por imputador
+  n_trials: 10  # número de trials por imputador
   timeout: null  # segundos (null = sem limite)
   n_jobs: 1  # trials paralelos (SQLite não suporta bem n_jobs > 1, use in-memory storage ou PostgreSQL)
   
@@ -17,12 +17,18 @@ optuna:
 
 # Datasets a serem usados (definidos em datasets_config.yaml)
 datasets:
-  - spectf_heart
-  - statlog_heart
-  - ionosphere
-  - wdbc
-  - australian_credit
-  - sonar
+ 
+  # - spectf_heart
+  # - statlog_heart
+  # - ionosphere
+  # - wdbc
+  # - australian_credit
+  # - sonar
+  - yeast
+  # - spambase
+  # - german_credit
+  # - default_credit
+
 
 # Configuração de missing values
 missingness:

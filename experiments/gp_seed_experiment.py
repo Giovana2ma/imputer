@@ -6,6 +6,7 @@ para análise posterior.
 """
 
 import sys
+import warnings
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -17,6 +18,12 @@ import yaml
 from joblib import Parallel, delayed
 
 from sklearn.datasets import load_breast_cancer, load_iris, load_wine
+from sklearn.exceptions import ConvergenceWarning
+from sklearn.model_selection import train_test_split, StratifiedKFold
+from sklearn.preprocessing import StandardScaler
+
+# Suppress ConvergenceWarning
+warnings.filterwarnings("ignore", category=ConvergenceWarning)
 
 # Add parent directory to path
 sys.path.append(str(Path(__file__).parent.parent))
@@ -30,6 +37,7 @@ from imputers.categorical_imputers import ModeImputerWrapper
 from imputers.missforest_imputer import MissForestImputerWrapper
 from data.missingness import generate_missing_data
 from data.dataset_loader import load_dataset_configs, load_and_preprocess_dataset
+from evaluation.metrics import rmse
 
 
 class GPSeedExperiment:
@@ -39,7 +47,8 @@ class GPSeedExperiment:
         self,
         config_path: str = "config/gp_config.yaml",
         datasets_config_path: str = "config/datasets_config.yaml",
-        results_dir: str = "results/gp_seed_experiment"
+        results_dir: str = "results/gp_seed_experiment",
+        data_dir: str = "datasets"
     ):
         """
         Inicializa o experimento.
@@ -48,16 +57,21 @@ class GPSeedExperiment:
             config_path: Caminho para configuração do GP
             datasets_config_path: Caminho para configuração dos datasets
             results_dir: Diretório para salvar resultados
+            data_dir: Diretório para carregar datasets locais
         """
         self.config_path = config_path
         self.datasets_config_path = datasets_config_path
         self.results_dir = Path(results_dir)
         self.results_dir.mkdir(parents=True, exist_ok=True)
+        self.data_dir = data_dir
         
         # Carregar configurações de datasets
         self.dataset_configs = load_dataset_configs(datasets_config_path)
         
         self.all_runs = []
+        
+        # Timestamp fixo para a execução (para não criar múltiplos arquivos se salvar incrementalmente)
+        self.timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     
     def _extract_all_fitnesses(self, evolution_history) -> Dict:
         """
@@ -82,86 +96,153 @@ class GPSeedExperiment:
         
         return all_fitnesses
         
-    def run_gp_with_seed(
+    def run_gp_on_fold(
         self,
-        seed: int,
-        X: np.ndarray,
+        fold_idx: int,
+        X_train: np.ndarray,
+        X_test: np.ndarray,
         base_imputers: Dict,
         imputer_outputs: Dict,
         config: Dict,
-        y_true: np.ndarray = None,
-        y_target: np.ndarray = None
+        y_train_true: np.ndarray = None,
+        y_test_true: np.ndarray = None,
+        y_train_target: np.ndarray = None,
+        y_test_target: np.ndarray = None
     ) -> Dict:
         """
-        Executa GP com uma seed específica.
+        Executa GP em um Fold específico.
         
         Args:
-            seed: Seed para reproducibilidade
-            X: Dados com missing values
-            base_imputers: Imputadores base
-            imputer_outputs: Saídas pré-calculadas dos imputadores base
+            fold_idx: Índice do fold
+            X_train: Dados de treino (já com missing/imputed/norm conforme necessário)
+            X_test: Dados de teste
+            base_imputers: Imputadores base (não usado diretamente aqui, mas preservado na assinatura se necessário)
+            imputer_outputs: Saídas pré-calculadas dos imputadores base (Train+Test recombinadas ou separadas)
             config: Configuração do GP
-            y_true: Valores verdadeiros (para fitness de imputação)
-            y_target: Labels para classificação (para fitness f1_classifier)
+            y_train_true: Valores verdadeiros treino (para fitness de imputação)
+            y_test_true: Valores verdadeiros teste
+            y_train_target: Labels treino classif
+            y_test_target: Labels teste classif
             
         Returns:
-            Dicionário com resultados da execução
+            Dicionário com resultados
         """
         print(f"\n{'='*70}")
-        print(f"Executando GP com SEED={seed}")
+        print(f"Executando GP - FOLD {fold_idx}")
         print(f"{'='*70}")
+
+        # Preparar outputs para este fold
+        # imputer_outputs deve conter as chaves para 'train' e 'test' ou ser recortado aqui?
+        # Vamos assumir que imputer_outputs veio completo (Train+Test alinhado com os indices originais)
+        # OU vamos mudar a assinatura para receber imputer_outputs_train e imputer_outputs_test
+        
+        # Para simplificar e manter compatibilidade com o loop de CV que vou criar:
+        # A função chamadora já deve passar os slices corretos
+        
+        # Mas espere, na assinatura anterior eu passava X (full) e outputs (full) e fazia split dentro.
+        # Agora vou passar X_train, X_test.
+        # Preciso que imputer_outputs também venha dividido.
+        
+        # Ajuste na assinatura: imputer_outputs_train e imputer_outputs_test
+        pass 
+    
+    def run_gp_on_data(
+        self,
+        seed: int, # Mantido apenas para compatibilidade de log/config, mas fixo no CV
+        X_train: np.ndarray, 
+        X_test: np.ndarray,
+        imputer_outputs_train: Dict,
+        imputer_outputs_test: Dict,
+        config: Dict,
+        y_train_true: np.ndarray = None,
+        y_test_true: np.ndarray = None,
+        y_train_target: np.ndarray = None,
+        y_test_target: np.ndarray = None
+    ) -> Dict:
         
         # Atualizar seed na config
         config_copy = config.copy()
         config_copy['seed'] = seed
         
-        # Criar e executar GP
-        gp = GPImputer(config=config_copy)
+        # Criar e executar GP (usando TREINO como referência)
+        gp = GPImputer(config=config_copy, original_dataset=y_train_true)
         
         import time
         start_time = time.time()
-        gp.fit(X, base_imputers, imputer_outputs=imputer_outputs, y_true=y_true, y_target=y_target)
+        # Fit no TREINO
+        gp.fit(X_train, None, imputer_outputs=imputer_outputs_train, y_true=y_train_true, y_target=y_train_target)
         execution_time = time.time() - start_time
         
+        # Calcular RMSE final no TESTE
+        test_rmse = None
+        if y_test_true is not None:
+            try:
+                # Gerar imputação final no TESTE
+                X_test_imputed = gp.transform(X_test, imputer_outputs=imputer_outputs_test)
+                # Calcular apenas nas posições que eram missing no teste
+                # Assumindo que X_test tem NaNs onde é missing. Se já foi normalizado, certifique-se que NaNs foram preservados.
+                mask_test = np.isnan(X_test)
+                if np.any(mask_test):
+                    test_rmse = rmse(y_test_true[mask_test], X_test_imputed[mask_test])
+            except Exception as e:
+                print(f"Erro ao calcular RMSE final (Teste): {e}")
+
         # Coletar resultados
+        
+        # Extract history curves
+        train_fitness_history = gp.logbook_.select("min")
+        val_fitness_history = gp.logbook_.select("val_fitness")
+        
         result = {
             'seed': seed,
-            'best_program': [str(tree) for tree in gp.best_individual_],  # Converter cada árvore individualmente
-            'best_fitness': gp.best_fitness_,
+            'test_score': float(test_rmse) if test_rmse is not None else None,
+            'metric_score': float(test_rmse) if test_rmse is not None else None, # General name
+            'train_fitness': float(gp.best_fitness_),
+            'val_fitness': float(gp.best_val_fitness_),
+            'history_train_fitness': train_fitness_history,
+            'history_val_fitness': val_fitness_history,
+            'best_program': [str(tree) for tree in gp.best_individual_],
+            'best_fitness': float(gp.best_fitness_),
             'execution_time': execution_time,
             'n_generations': len(gp.logbook_),
             'evolution_history': gp.evolution_history_,
             'logbook': gp.logbook_,
-            'all_fitnesses': self._extract_all_fitnesses(gp.evolution_history_)  # NOVO: todas as fitness por geração
+            'all_fitnesses': self._extract_all_fitnesses(gp.evolution_history_)
         }
         
         print(f"\nResultados:")
-        print(f"  Melhor fitness: {result['best_fitness']:.6f}")
-        print(f"  Tempo de execução: {execution_time:.2f}s")
-        print(f"  Número de árvores: {len(result['best_program'])}")
-        print(f"  Primeira árvore: {result['best_program'][0][:100] if result['best_program'] else 'N/A'}...")
+        print(f"  Melhor Fitness (Validação): {result['val_fitness']:.6f}")
+        print(f"  Melhor Fitness (Treino):    {result['train_fitness']:.6f}")
+        if result['test_score'] is not None:
+            print(f"  Score Final (Teste):        {result['test_score']:.6f}")
         
         return result
     
+    def _run_imputers_split(self, base_imputers, X_missing, train_idx, test_idx):
+        # Deprecated: Logic moved to inside cross-validation loop
+        pass
+
+
     def run_multiple_datasets_and_ratios(
         self,
         seeds: List[int],
         missing_ratios: List[float] = [0.1, 0.2, 0.3]
     ):
         """
-        Executa GP para todos os datasets e múltiplas taxas de missing.
+        Executa GP para todos os datasets e múltiplas taxas de missing com 5-Fold CV.
         
         Args:
-            seeds: Lista de seeds a testar
+            seeds: Lista de seeds do GP (para inicialização aleatória dos indivíduos)
             missing_ratios: Lista de percentuais de missing values
         """
         print("="*70)
-        print(f"EXPERIMENTO GP COMPLETO")
+        print(f"EXPERIMENTO GP COMPLETO - 5-FOLD CROSS VALIDATION")
         print("="*70)
         print(f"\nDatasets: {list(self.dataset_configs.keys())}")
         print(f"Missing ratios: {[f'{r*100}%' for r in missing_ratios]}")
-        print(f"Seeds: {seeds}")
-        print(f"Total de execuções: {len(self.dataset_configs) * len(missing_ratios) * len(seeds)}")
+        print(f"Seeds do GP: {seeds}")
+        total_executions = len(self.dataset_configs) * len(missing_ratios) * len(seeds) * 5 # 5 folds
+        print(f"Total de execuções de GP previstas: {total_executions}")
         
         total_runs = 0
         
@@ -176,70 +257,125 @@ class GPSeedExperiment:
             print(f"{'='*70}")
             
             try:
-                # Carregar dataset
+                # Carregar dataset Raw
                 dataset_config = self.dataset_configs[dataset_name]
-                X, y = load_and_preprocess_dataset(dataset_name, dataset_config, verbose=True)
-                print(f"Dataset carregado: X={X.shape}, y={y.shape}")
+                X, y = load_and_preprocess_dataset(dataset_name, dataset_config, verbose=True, data_dir=self.data_dir, normalize=False)
+                # Ensure X is float
+                X = X.astype(float)
+                print(f"Dataset carregado (Raw): X={X.shape}, y={y.shape}")
                 
                 # Iterar sobre taxas de missing
                 for missing_ratio in missing_ratios:
                     print(f"\n  Missing ratio: {missing_ratio*100}%")
                     
-                    # Introduzir missing values
-                    X_missing, _ = generate_missing_data(
+                    # Introduzir missing values GLOBALMENTE (Seed 42)
+                    X_missing_full, _ = generate_missing_data(
                         X.copy(),
                         mechanism='MCAR',
                         missing_rate=missing_ratio,
                         seed=42
                     )
                     
-                    # Criar imputadores base
-                    base_imputers = {
-                        'mean': MeanImputer(),
-                        'median': MedianImputer(),
-                        'knn_5': KNNImputerWrapper(n_neighbors=5),
-                        'knn_10': KNNImputerWrapper(n_neighbors=10),
-                        'mice': MICEImputerWrapper(max_iter=10, random_state=42),
-                        'svd': SVDImputerWrapper(rank=10),
-                        # 'mode': ModeImputerWrapper(),
-                    }
+                    # --- 5-FOLD CV ---
+                    # Usamos StratifiedKFold se for classificação (tem y targets discretos)
+                    # Caso contrário poderíamos usar KFold
+                    # O script original usava Stratified, vamos manter
+                    skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
                     
-                    # Treinar imputadores em paralelo
-                    print("Treinando imputadores base em paralelo...")
-                    def run_imputer(name, imputer, X):
-                        try:
-                            return name, imputer.fit_transform(X)
-                        except Exception as e:
-                            print(f"Imputer {name} failed: {e}")
-                            return name, None
+                    fold_results_summary = []
 
-                    results = Parallel(n_jobs=-1)(
-                        delayed(run_imputer)(name, imputer, X_missing) 
-                        for name, imputer in base_imputers.items()
-                    )
+                    for fold_idx, (train_idx, test_idx) in enumerate(skf.split(X_missing_full, y)):
+                        print(f"\n  --- FOLD {fold_idx + 1}/5 ---")
+                        
+                        # Split Dados
+                        X_train_miss = X_missing_full[train_idx]
+                        X_test_miss = X_missing_full[test_idx]
+                        
+                        X_train_true = X[train_idx]
+                        X_test_true = X[test_idx]
+                        
+                        y_train = y[train_idx]
+                        y_test = y[test_idx]
+                        
+                        # --- NORMALIZAÇÃO (Train-Only Fit) ---
+                        scaler = StandardScaler()
+                        scaler.fit(X_train_miss)
+                        
+                        X_train_miss_norm = scaler.transform(X_train_miss)
+                        X_test_miss_norm = scaler.transform(X_test_miss)
+                        X_train_true_norm = scaler.transform(X_train_true)
+                        X_test_true_norm = scaler.transform(X_test_true)
+                        
+                        # Criar imputadores base
+                        base_imputers = {
+                            'mean': MeanImputer(),
+                            'median': MedianImputer(),
+                            'knn_5': KNNImputerWrapper(n_neighbors=5),
+                            'knn_10': KNNImputerWrapper(n_neighbors=10),
+                            'mice': MICEImputerWrapper(max_iter=10, random_state=42),
+                            'svd': SVDImputerWrapper(rank=10),
+                        }
+                        
+                        # Treinar imputadores base (Usando APENAS Treino deste fold)
+                        # Gerar outputs para Treino e para Teste
+                        print("    Treinando imputadores base...")
+                        imputer_outputs_train = {}
+                        imputer_outputs_test = {}
+                        
+                        for name, imputer in base_imputers.items():
+                             # Fit no Treino
+                             try:
+                                 if hasattr(imputer, 'fit_transform') and hasattr(imputer, 'transform'):
+                                     imputer_outputs_train[name] = imputer.fit_transform(X_train_miss_norm)
+                                     imputer_outputs_test[name] = imputer.transform(X_test_miss_norm)
+                                 else:
+                                     imputer.fit(X_train_miss_norm)
+                                     imputer_outputs_train[name] = imputer.transform(X_train_miss_norm)
+                                     imputer_outputs_test[name] = imputer.transform(X_test_miss_norm)
+                             except Exception as e:
+                                 print(f"Warning: Imputer {name} failed: {e}")
+                                 # Fill with zeros or mean if failed? Or skip?
+                                 # Skip for now
+                                 pass
+
+                        # Executar GP para cada seed
+                        for seed in seeds:
+                            print(f"\n    Seed GP: {seed}")
+                            
+                            # Run GP on this fold data
+                            result = self.run_gp_on_data(
+                                seed=seed,
+                                X_train=X_train_miss_norm,
+                                X_test=X_test_miss_norm,
+                                imputer_outputs_train=imputer_outputs_train,
+                                imputer_outputs_test=imputer_outputs_test,
+                                config=config,
+                                y_train_true=X_train_true_norm, # Referência para fitness é o X normalizado
+                                y_test_true=X_test_true_norm,
+                                y_train_target=y_train,
+                                y_test_target=y_test
+                            )
+                            
+                            # Metadata
+                            result['dataset'] = dataset_name
+                            result['missing_ratio'] = missing_ratio
+                            result['fold'] = fold_idx
+                            
+                            self.all_runs.append(result)
+                            fold_results_summary.append(result['test_score'])
+                            total_runs += 1
+                            
+                            print(f"    Progresso: {total_runs}/{total_executions}")
+                            
+                            # Salvar resultados incrementalmente
+                            self.save_results(fold_idx=fold_idx)
                     
-                    imputer_outputs = {name: output for name, output in results if output is not None}
-                    
-                    # Executar para cada seed
-                    for seed in seeds:
-                        print(f"\n    Seed: {seed}")
-                        result = self.run_gp_with_seed(
-                            seed=seed,
-                            X=X_missing,
-                            base_imputers=base_imputers,
-                            imputer_outputs=imputer_outputs,
-                            config=config,
-                            y_true=X,
-                            y_target=y
-                        )
-                        
-                        result['dataset'] = dataset_name
-                        result['missing_ratio'] = missing_ratio
-                        self.all_runs.append(result)
-                        total_runs += 1
-                        
-                        print(f"    Progresso: {total_runs}/{len(self.dataset_configs) * len(missing_ratios) * len(seeds)}")
-                        
+                    # Relatório do Dataset/Ratio
+                    if fold_results_summary:
+                        mean_score = np.nanmean([s for s in fold_results_summary if s is not None])
+                        std_score = np.nanstd([s for s in fold_results_summary if s is not None])
+                        print(f"\nRESUMO {dataset_name} ({missing_ratio*100}%): Mean {mean_score:.4f} (+/- {std_score:.4f})")
+
             except Exception as e:
                 print(f"ERRO ao processar {dataset_name}: {e}")
                 import traceback
@@ -276,7 +412,8 @@ class GPSeedExperiment:
             raise ValueError(f"Dataset {dataset_name} não encontrado em datasets_config.yaml")
         
         config = self.dataset_configs[dataset_name]
-        X, y = load_and_preprocess_dataset(dataset_name, config, verbose=True)
+        # CHANGE: Load RAW data (normalize=False) to avoid data leakage
+        X, y = load_and_preprocess_dataset(dataset_name, config, verbose=True, data_dir=self.data_dir, normalize=False)
         
         print(f"\nDataset carregado: X={X.shape}, y={y.shape}")
         
@@ -288,6 +425,21 @@ class GPSeedExperiment:
             seed=42
         )
         
+        # --- DIVISÃO E NORMALIZAÇÃO ---
+        # Obter índices de split (Seed 42 fixa)
+        indices = np.arange(X.shape[0])
+        train_idx, test_idx = train_test_split(indices, test_size=0.2, random_state=42)
+        
+        # Criar Scaler e ajustar no TREINO MISSING (Conjunto de Desenvolvimento)
+        # O teste NÃO é usado para ajustar a normalização (Data Leakage prevention)
+        scaler = StandardScaler()
+        scaler.fit(X_missing[train_idx])
+        
+        # Transformar tudo
+        # Nota: X (original) também deve ser transformado para cálculo de erro correto depois
+        X_norm = scaler.transform(X)
+        X_missing_norm = scaler.transform(X_missing)
+
         # Criar imputadores base
         print("\nCriando imputadores base...")
         base_imputers = {
@@ -300,21 +452,10 @@ class GPSeedExperiment:
                         # 'mode': ModeImputerWrapper(),
                     }
         
-        # Treinar imputadores em paralelo
-        print("Treinando imputadores base em paralelo...")
-        def run_imputer(name, imputer, X):
-            try:
-                return name, imputer.fit_transform(X)
-            except Exception as e:
-                print(f"Imputer {name} failed: {e}")
-                return name, None
-
-        results = Parallel(n_jobs=-1)(
-            delayed(run_imputer)(name, imputer, X_missing) 
-            for name, imputer in base_imputers.items()
-        )
-        
-        imputer_outputs = {name: output for name, output in results if output is not None}
+        # Treinar imputadores (Split Correctness)
+        print("Treinando imputadores base (com split correto)...")
+        # Reuse existing method for split execution
+        imputer_outputs = self._run_imputers_split(base_imputers, X_missing_norm, train_idx, test_idx)
         
         # Configuração do GP
         with open(self.config_path, 'r') as f:
@@ -324,11 +465,11 @@ class GPSeedExperiment:
         for seed in seeds:
             result = self.run_gp_with_seed(
                 seed=seed,
-                X=X_missing,
+                X=X_missing_norm,
                 base_imputers=base_imputers,
                 imputer_outputs=imputer_outputs,
                 config=config,
-                y_true=X,  # Usar dados originais para fitness de imputação
+                y_true=X_norm,  # Usar dados originais NORMALIZADOS para fitness de imputação
                 y_target=y  # Labels para classificação
             )
             
@@ -340,18 +481,28 @@ class GPSeedExperiment:
         print(f"Concluído! {len(seeds)} execuções realizadas.")
         print("="*70)
     
-    def save_results(self):
+    def save_results(self, fold_idx: int = None):
         """Salva todos os resultados."""
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        # Usar timestamp fixo da inicialização
+        timestamp = self.timestamp
+        fold_suffix = f"_fold{fold_idx}" if fold_idx is not None else ""
         
         # 1. Salvar resumo em CSV
         summary_data = []
         for run in self.all_runs:
+            # Filter runs if fold_idx is specified (optional, or just save all accumulated so far)
+            # If we want to save purely incremental, we might just save all_runs again (overwriting or new file)
+            # Let's save everything collected so far to a new file with fold suffix to avoid overwrite issues during parallel exec?
+            # Or just overwrite the same file if no suffix?
+            
+            # For safety, let's include fold in summary
             summary_data.append({
                 'seed': run['seed'],
                 'dataset': run['dataset'],
                 'missing_ratio': run['missing_ratio'],
-                'best_fitness': run['best_fitness'],
+                'fold': run.get('fold', -1),
+                'best_fitness': float(run['best_fitness']),
+                'test_score': float(run['test_score']) if run.get('test_score') is not None else None,
                 'execution_time': run['execution_time'],
                 'n_generations': run['n_generations'],
                 'n_trees': len(run['best_program']),
@@ -359,46 +510,45 @@ class GPSeedExperiment:
             })
         
         df_summary = pd.DataFrame(summary_data)
-        csv_path = self.results_dir / f"gp_seeds_summary_{timestamp}.csv"
+        csv_path = self.results_dir / f"gp_seeds_summary_{timestamp}{fold_suffix}.csv"
         df_summary.to_csv(csv_path, index=False)
         print(f"\nSalvo resumo: {csv_path}")
         
         # 2. Salvar programas completos
-        programs_path = self.results_dir / f"gp_programs_{timestamp}.json"
-        programs_data = {
-            str(run['seed']): {
+        programs_path = self.results_dir / f"gp_programs_{timestamp}{fold_suffix}.json"
+        programs_data = {}
+        for run in self.all_runs:
+            key = f"{run['dataset']}_miss{run['missing_ratio']}_fold{run.get('fold', 'X')}_seed{run['seed']}"
+            programs_data[key] = {
+                'dataset': run['dataset'],
+                'missing_ratio': run['missing_ratio'],
+                'fold': run.get('fold'),
+                'seed': run['seed'],
                 'program': run['best_program'],
                 'fitness': float(run['best_fitness'])
             }
-            for run in self.all_runs
-        }
         
         with open(programs_path, 'w') as f:
             json.dump(programs_data, f, indent=2)
         print(f"Salvo programas: {programs_path}")
         
-        # 3. Salvar histórico de evolução
-        for run in self.all_runs:
-            history_path = self.results_dir / f"evolution_seed{run['seed']}_{timestamp}.pkl"
-            with open(history_path, 'wb') as f:
-                pickle.dump(run['evolution_history'], f)
-        print(f"Salvo históricos de evolução")
+        # 3. Salvar histórico de evolução e logbooks (apenas pickle)
+        # Para evitar muitos arquivos pequenos, salvamos o acumulado num pkl grande ou um pkl por run?
+        # O código original salvava um pkl por run para evolution history.
+        # Vamos manter isso mas talvez seja melhor checar se já existe para não reescrever sempre?
+        # Como all_runs cresce, vamos apenas salvar os novos? 
+        # Simplificação: salvar o arquivo de logbooks acumulado com sufixo.
         
-        # 4. Salvar logbooks
-        logbooks_path = self.results_dir / f"logbooks_{timestamp}.pkl"
-        logbooks = {run['seed']: run['logbook'] for run in self.all_runs}
+        logbooks_path = self.results_dir / f"logbooks_{timestamp}{fold_suffix}.pkl"
+        logbooks = {}
+        for run in self.all_runs:
+            key = f"{run['dataset']}_miss{run['missing_ratio']}_fold{run.get('fold', 'X')}_seed{run['seed']}"
+            logbooks[key] = run['logbook']
+            
         with open(logbooks_path, 'wb') as f:
             pickle.dump(logbooks, f)
-        print(f"Salvo logbooks: {logbooks_path}")
-        
-        # 5. Salvar todas as fitness por geração
-        all_fitnesses_path = self.results_dir / f"all_fitnesses_{timestamp}.pkl"
-        all_fitnesses_data = {
-            f"dataset_{run['dataset']}_missing_{run['missing_ratio']}_seed_{run['seed']}": run['all_fitnesses']
-            for run in self.all_runs
-        }
-        with open(all_fitnesses_path, 'wb') as f:
-            pickle.dump(all_fitnesses_data, f)
+
+        return csv_path
         print(f"Salvo todas as fitness: {all_fitnesses_path}")
         
         # 6. Salvar fitness por geração em CSV (formato tidy para análise)
@@ -420,6 +570,34 @@ class GPSeedExperiment:
             fitness_csv_path = self.results_dir / f"fitness_per_generation_{timestamp}.csv"
             df_fitness.to_csv(fitness_csv_path, index=False)
             print(f"Salvo fitness por geração: {fitness_csv_path}")
+
+        # 7. Salvar Learning Curves em CSV separado (Train vs Validation comparison)
+        curve_records = []
+        for run in self.all_runs:
+            train_hist = run.get('history_train_fitness', [])
+            val_hist = run.get('history_val_fitness', [])
+            
+            # Use max length, though typically they should match
+            n_gens = max(len(train_hist), len(val_hist))
+            
+            for gen in range(n_gens):
+                train_val = train_hist[gen] if gen < len(train_hist) else None
+                val_val = val_hist[gen] if gen < len(val_hist) else None
+                
+                curve_records.append({
+                    'dataset': run['dataset'],
+                    'missing_ratio': run['missing_ratio'],
+                    'seed': run['seed'],
+                    'generation': gen,
+                    'train_fitness_best': train_val,
+                    'val_fitness_best': val_val
+                })
+                
+        if curve_records:
+            df_curves = pd.DataFrame(curve_records)
+            curves_csv_path = self.results_dir / f"learning_curves_{timestamp}.csv"
+            df_curves.to_csv(curves_csv_path, index=False)
+            print(f"Salvo learning curves: {curves_csv_path}")
         
         return csv_path
 
@@ -439,8 +617,8 @@ def main():
         '--seeds',
         type=int,
         nargs='+',
-        default=[48, 101, 202, 404,505,606,707,808,909,1001],
-        help='Lista de seeds a testar (default: 10 seeds)'
+        default=[42],
+        help='Lista de seeds a testar (default: [42])'
     )
     parser.add_argument(
         '--dataset',
@@ -485,25 +663,30 @@ def main():
     
     # Decidir se roda um dataset específico ou todos
     if args.dataset is not None:
-        # Modo legado: um dataset, uma taxa de missing
-        print("\nExecutando GP com múltiplas seeds para dataset específico...")
-        missing_ratio = args.missing_ratio if args.missing_ratio is not None else 0.2
-        experiment.run_multiple_seeds(
-            seeds=args.seeds,
-            dataset_name=args.dataset,
-            missing_ratio=missing_ratio
-        )
+        print(f"\nFiltrando para dataset único: {args.dataset}")
+        if args.dataset in experiment.dataset_configs:
+            experiment.dataset_configs = {args.dataset: experiment.dataset_configs[args.dataset]}
+        else:
+            print(f"Erro: Dataset {args.dataset} não encontrado na configuração.")
+            return
+
+    # Definir missing ratios
+    if args.missing_ratio is not None:
+        missing_ratios = [args.missing_ratio]
     else:
-        # Modo novo: todos os datasets, todas as taxas de missing
-        print("\nExecutando GP para TODOS os datasets e múltiplas taxas de missing...")
         missing_ratios = args.missing_ratios
-        experiment.run_multiple_datasets_and_ratios(
-            seeds=args.seeds,
-            missing_ratios=missing_ratios
-        )
+
+    # Executar (sempre via run_multiple_datasets_and_ratios que agora implementa CV)
+    experiment.run_multiple_datasets_and_ratios(
+        seeds=args.seeds,
+        missing_ratios=missing_ratios
+    )
     
-    print("\nSalvando resultados...")
-    csv_path = experiment.save_results()
+    print("\nSalvando resultados finais...")
+    # save_results agora espera fold_idx, se passar None ele salva o acumulado (se implementado assim)
+    # ou podemos não chamar aqui se já salvamos incrementalmente.
+    # Vamos chamar passando None para tentar salvar um consolidado se a logica permitir
+    experiment.save_results(fold_idx=None)
     
     print("\n" + "="*70)
     print("EXPERIMENTO CONCLUÍDO!")

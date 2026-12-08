@@ -29,7 +29,7 @@ def create_mcar(X: np.ndarray, missing_rate: float, seed: int = None) -> Tuple[n
     if seed is not None:
         np.random.seed(seed)
     
-    X_missing = X.copy()
+    X_missing = X.astype(float).copy()
     n_samples, n_features = X.shape
     
     # Create random mask
@@ -70,7 +70,7 @@ def create_mar(X: np.ndarray, missing_rate: float, seed: int = None,
     if seed is not None:
         np.random.seed(seed)
     
-    X_missing = X.copy()
+    X_missing = X.astype(float).copy()
     n_samples, n_features = X.shape
     
     # Calculate threshold based on dependency column
@@ -138,7 +138,7 @@ def create_mnar(X: np.ndarray, missing_rate: float, seed: int = None,
     if seed is not None:
         np.random.seed(seed)
     
-    X_missing = X.copy()
+    X_missing = X.astype(float).copy()
     n_samples, n_features = X.shape
     
     mask = np.zeros((n_samples, n_features), dtype=bool)

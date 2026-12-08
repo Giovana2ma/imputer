@@ -31,12 +31,20 @@ ENV/
 .ipynb_checkpoints
 *.ipynb_checkpoints
 
-# Results and Logs
+# Results, Logs, Plots, and Generated Outputs
 results/
 logs/
 models/
+datasets/
+analysis/plots/
 *.pkl
 *.pickle
+*.png
+*.jpg
+*.jpeg
+*.pdf
+*.tex
+*.ipynb
 
 # Data (except configs)
 data/raw/*

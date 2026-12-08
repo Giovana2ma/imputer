@@ -28,7 +28,7 @@ def rmse(y_true: np.ndarray, y_pred: np.ndarray) -> float:
     if mask.sum() == 0:
         return np.nan
     
-    return np.sqrt(mean_squared_error(y_true[mask], y_pred[mask]))
+    return np.sqrt(mean_squared_error(y_true, y_pred))
 
 
 def mae(y_true: np.ndarray, y_pred: np.ndarray) -> float:
